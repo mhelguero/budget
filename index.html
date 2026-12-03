@@ -336,7 +336,7 @@
 </div>
 
 <script>
-  const APP_VERSION = 28;
+  const APP_VERSION = 29;
   let backendVersion = '?', summary = null, payView = 'list';
   let data = null, payments = null, current = 'home', editing = null;
   const $ = id => document.getElementById(id);
@@ -880,8 +880,7 @@
         '<div class="mrow"><span>Bolivianos left in cash</span><b class="' + (cash < 0 ? 'over' : '') + '">' + fmtC(cash, 'BOB') + '</b></div>' +
         '<div class="mrow"><span>Dollars not exchanged yet</span><b class="' + (notEx < 0 ? 'over' : '') + '">' + fmtC(notEx, 'USD') + '</b></div>' : '') +
       '<div class="row" style="margin-top:8px"><span class="sub">1 USD = ' + round2(m.rate) + ' Bs' + (m.ex.length ? ' (your average)' : '') + '</span>' +
-      '<button class="linkbtn" onclick="openTripSettings()">Edit fund &amp; rate</button></div>' +
-      '<button class="btn alt" style="margin-top:10px" onclick="openExchange()">+ Exchange money</button>';
+      '<button class="linkbtn" onclick="openTripSettings()">Edit fund &amp; rate</button></div>';
     const rows = trip.items.map((it, idx) => ({ it: it, idx: idx })).sort((a, b) => (a.it.date < b.it.date ? -1 : a.it.date > b.it.date ? 1 : a.idx - b.idx));
     if (!rows.length) { $('tripList').innerHTML = '<div class="msg">No trip payments yet.</div>'; renderSyncStatus(); return; }
     let h = '', last = null;

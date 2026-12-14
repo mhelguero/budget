@@ -106,11 +106,12 @@
   </section>
 
   <section id="pay" class="tab">
-    <div class="seg"><button id="seg-list" class="active" onclick="setPayView('list')">This Month</button><button id="seg-sum" onclick="setPayView('sum')">By category</button></div>
+    <div class="seg"><button id="seg-list" class="active" onclick="setPayView('list')">This Month</button><button id="seg-month" onclick="setPayView('month')">Past months</button><button id="seg-sum" onclick="setPayView('sum')">By category</button></div>
     <div style="text-align:right;margin:2px 4px 0"><button class="linkbtn" id="rulesBtn" onclick="openRules()">Merchant rules &#8250;</button></div>
     <div id="payBanner"></div>
     <div id="payList"><div class="msg">Loading…</div></div>
     <div id="sumList" style="display:none"><div class="msg">Loading…</div></div>
+    <div id="monthView" style="display:none"></div>
   </section>
 
   <section id="trip" class="tab">
@@ -185,7 +186,7 @@
 
 <div class="overlay" id="editDlg" data-enter="saveEdit">
   <div class="dialog">
-    <h2>Edit payment</h2>
+    <h2 id="eTitle">Edit payment</h2>
     <label for="eAmount">Amount</label>
     <input id="eAmount" type="text" inputmode="decimal" class="num" autocomplete="off">
     <label for="eCat">Category</label>
@@ -316,7 +317,7 @@
 </div>
 
 <script>
-  const APP_VERSION = 30;
+  const APP_VERSION = 31;
   let backendVersion = '?', summary = null, payView = 'list';
   let data = null, payments = null, current = 'home', editing = null;
   const $ = id => document.getElementById(id);
@@ -366,14 +367,14 @@
   }
   function refresh() {
     if (current === 'trip') { syncTrip(); return; }
-    current === 'pay' ? (payView === 'sum' ? loadSummary() : loadPayments()) : load();
+    current === 'pay' ? (payView === 'sum' ? loadSummary() : payView === 'month' ? loadMonth() : loadPayments()) : load();
   }
   function setPayView(v) {
     payView = v;
-    $('seg-list').classList.toggle('active', v === 'list'); $('seg-sum').classList.toggle('active', v === 'sum');
+    ['list', 'month', 'sum'].forEach(x => $('seg-' + x).classList.toggle('active', x === v));
     $('payList').style.display = v === 'list' ? '' : 'none'; $('payBanner').style.display = v === 'list' ? '' : 'none';
-    $('sumList').style.display = v === 'sum' ? '' : 'none';
-    if (v === 'sum') loadSummary(); else loadPayments();
+    $('sumList').style.display = v === 'sum' ? '' : 'none'; $('monthView').style.display = v === 'month' ? '' : 'none';
+    if (v === 'sum') loadSummary(); else if (v === 'month') loadMonth(); else loadPayments();
   }
 
   // ---------- setup ----------
@@ -596,6 +597,7 @@
     if (names.indexOf(curCat) < 0) names.push(curCat);
     $('eCat').innerHTML = names.map(n => '<option>' + esc(n) + '</option>').join('');
     $('eCat').value = curCat; $('eErr').textContent = '';
+    $('eTitle').textContent = 'Edit payment'; $('eDelete').style.display = ''; $('eDate').removeAttribute('min'); $('eDate').removeAttribute('max');
     $('editDlg').classList.add('show');
   }
   function closeEdit() { $('editDlg').classList.remove('show'); editing = null; }
@@ -604,6 +606,7 @@
   function saveEdit() {
     const amount = parseFloat($('eAmount').value);
     if (!(amount > 0)) { $('eErr').textContent = 'Enter an amount.'; return; }
+    if (editing.month) return saveMonthPay(amount);
     $('eSave').disabled = true; $('eDelete').disabled = true;
     const body = { action: 'update', row: editing.row, expected: { category: editing.category, amount: editing.amount },
       category: $('eCat').value, amount: amount, note: $('eNote').value };
@@ -613,8 +616,102 @@
   function deleteEdit() {
     if (!confirm('Delete this payment?')) return;
     $('eSave').disabled = true; $('eDelete').disabled = true;
+    if (editing.month) { call({ body: { action: 'monthDelete', month: editing.month, row: editing.row, expected: { category: editing.category, amount: editing.amount } } }).then(afterMonthEdit).catch(editFail); return; }
     call({ body: { action: 'delete', row: editing.row, expected: { category: editing.category, amount: editing.amount } } })
       .then(afterEdit).catch(editFail);
+  }
+
+  // ---------- history: past months (report + edit/add payments) ----------
+  let monthKey = null, monthData = null;
+  const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  const monthLabel = k => MONTH_NAMES[Number(k.slice(5)) - 1] + ' ' + k.slice(0, 4);
+  function shiftMonth(k, n) { let y = Number(k.slice(0, 4)), m = Number(k.slice(5)) - 1 + n; y += Math.floor(m / 12); m = ((m % 12) + 12) % 12; return y + '-' + String(m + 1).padStart(2, '0'); }
+  function loadMonth(k) {
+    if (!cfg().url) { $('setup').classList.add('show'); return; }
+    monthKey = k || monthKey || shiftMonth(today().slice(0, 7), -1);   // default: last month
+    $('monthView').innerHTML = monthNav() + '<div class="msg">Loading…</div>';
+    call({ query: 'action=month&m=' + monthKey }).then(d => {
+      if (!d || !d.month) throw new Error('Your Apps Script is out of date. Paste the latest Code.gs and deploy a New version.');
+      monthData = d; renderMonth();
+    }).catch(e => { $('monthView').innerHTML = monthNav() + '<div class="msg err">Couldn\'t load: ' + esc(e.message) + '</div>'; });
+  }
+  function monthNav() {
+    const isLast = shiftMonth(monthKey, 1) >= today().slice(0, 7);
+    return '<div class="row" style="align-items:center;margin:10px 0 2px"><button class="linkbtn" style="font-size:24px;padding:4px 14px" onclick="loadMonth(shiftMonth(monthKey,-1))">&#8249;</button>' +
+      '<span class="name" style="font-size:17px">' + monthLabel(monthKey) + '</span>' +
+      '<button class="linkbtn" style="font-size:24px;padding:4px 14px;' + (isLast ? 'visibility:hidden' : '') + '" onclick="loadMonth(shiftMonth(monthKey,1))">&#8250;</button></div>';
+  }
+  function tripSpentIn(k) {   // trip payments in that month (kept apart from the budget)
+    return (trip && trip.items ? trip.items : []).filter(i => String(i.date).slice(0, 7) === k).reduce((a, i) => a + (Number(i.usd) || 0), 0);
+  }
+  function renderMonth() {
+    const d = monthData, t = d.total, diff = round2(t.budget - t.spent);
+    const pct = t.budget > 0 ? (t.spent / t.budget) * 100 : 0, lv = level(pct);
+    const tripUSD = round2(tripSpentIn(d.month));
+    let h = monthNav() +
+      '<div class="card total"><div class="row"><span class="name">Budget</span><span class="sub">' + Math.round(pct) + '%</span></div>' +
+      '<div class="track"><div class="fill bg-' + lv + '" style="width:' + Math.min(pct, 100) + '%"></div></div>' +
+      '<div class="row"><span class="left ' + (diff >= 0 ? 'ok' : 'over') + '">' + (diff >= 0 ? 'Under budget by ' + money(diff) : 'Over budget by ' + money(-diff)) + '</span>' +
+      '<span class="sub">' + money(t.spent) + ' of ' + money(t.budget) + '</span></div>' +
+      (tripUSD ? '<div class="sub" style="margin-top:8px">Trip spending this month: ' + money(tripUSD) + ' (separate, not counted in your budget)</div>' : '') +
+      (d.budgetsSaved ? '' : '<div class="sub" style="margin-top:6px">Budget amounts shown are your current ones.</div>') + '</div>';
+    h += '<div class="card">' + d.categories.map(c => {
+      const left = round2(c.budget - c.spent);
+      return '<div class="mrow"><span style="text-transform:capitalize">' + esc(c.name) + '</span><b>' + money(c.spent) + ' of ' + money(c.budget) +
+        ' · <span class="' + (left >= 0 ? 'ok' : 'over') + '">' + (left >= 0 ? money(left) + ' under' : money(-left) + ' over') + '</span></b></div>';
+    }).join('') + '</div>';
+    if (!d.paymentsSaved) {
+      h += '<div class="banner">Only this month\'s totals were saved, not its payment list, so payments can\'t be listed or edited here. ' +
+        'From now on each month\'s payments are kept when the new month starts. To bring this month\'s list back, see "Restore a past month" in the setup guide.</div>';
+    } else {
+      h += '<button class="btn alt" onclick="openMonthAdd()">+ Add payment to ' + MONTH_NAMES[Number(d.month.slice(5)) - 1] + '</button>';
+      const list = d.payments.map((p, i) => ({ p: p, i: i })).reverse();   // newest first
+      if (!list.length) h += '<div class="msg">No payments saved for this month.</div>';
+      else {
+        h += '<div class="paytotal" style="margin-top:12px"><span>' + list.length + ' payments</span><span>' + money(t.spent) + '</span></div>';
+        let last = null;
+        list.forEach(({ p, i }) => {
+          if (p.effectiveDate !== last) { h += '<div class="day">' + esc(dayLabel(p.effectiveDate)) + '</div>'; last = p.effectiveDate; }
+          h += '<div class="pay" onclick="openMonthPay(' + i + ')"><div style="min-width:0"><div class="cat">' + esc(p.category) + '</div>' +
+            (p.note ? '<div class="note">' + esc(p.note) + '</div>' : '') + '</div><div class="amt">' + money(p.amount) + '</div></div>';
+        });
+      }
+    }
+    $('monthView').innerHTML = h;
+  }
+  function monthCatOptions(cur) {
+    const names = monthData.categories.map(c => c.name);
+    if (cur && !names.some(n => n.toLowerCase() === cur.toLowerCase())) names.push(cur);
+    $('eCat').innerHTML = names.map(n => '<option>' + esc(n) + '</option>').join('');
+    $('eCat').value = cur ? names.find(n => n.toLowerCase() === cur.toLowerCase()) : names[0];
+  }
+  function monthDateLimits() {
+    const k = monthData.month, last = new Date(Number(k.slice(0, 4)), Number(k.slice(5)), 0).getDate();
+    $('eDate').min = k + '-01'; $('eDate').max = k + '-' + String(last).padStart(2, '0');
+  }
+  function openMonthPay(i) {
+    const p = monthData.payments[i]; editing = Object.assign({ month: monthData.month }, p);
+    $('eAmount').value = p.amount; $('eNote').value = p.note; $('eDate').value = p.effectiveDate || '';
+    monthCatOptions(p.category); monthDateLimits();
+    $('eTitle').textContent = 'Edit ' + MONTH_NAMES[Number(monthData.month.slice(5)) - 1] + ' payment'; $('eDelete').style.display = ''; $('eErr').textContent = '';
+    $('editDlg').classList.add('show');
+  }
+  function openMonthAdd() {
+    editing = { month: monthData.month, add: true };
+    $('eAmount').value = ''; $('eNote').value = ''; monthCatOptions(''); monthDateLimits(); $('eDate').value = $('eDate').max;
+    $('eTitle').textContent = 'Add payment to ' + monthLabel(monthData.month); $('eDelete').style.display = 'none'; $('eErr').textContent = '';
+    $('editDlg').classList.add('show');
+  }
+  function saveMonthPay(amount) {
+    $('eSave').disabled = true; $('eDelete').disabled = true;
+    const body = editing.add ? { action: 'monthAdd', month: editing.month, date: $('eDate').value, category: $('eCat').value, amount: amount, note: $('eNote').value }
+      : { action: 'monthUpdate', month: editing.month, row: editing.row, expected: { category: editing.category, amount: editing.amount },
+          category: $('eCat').value, amount: amount, note: $('eNote').value, date: $('eDate').value || undefined };
+    call({ body: body }).then(afterMonthEdit).catch(editFail);
+  }
+  function afterMonthEdit(d) {
+    if (!d || !d.month) return editFail(new Error('Your Apps Script is out of date. Paste the latest Code.gs and deploy a New version.'));
+    monthData = d; summary = null; closeEdit(); $('eSave').disabled = false; $('eDelete').disabled = false; renderMonth();
   }
 
   // ---------- history: by category ----------

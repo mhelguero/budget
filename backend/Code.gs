@@ -7,7 +7,7 @@ const SHEET_GID = 848641762;   // fallback if the budget tab was renamed
 const FIRST_CAT_ROW = 6;       // categories: Name B, Budget C, Spending D (Total row right after them)
 const LOG_FIRST_ROW = 16;      // log: Date B, Category C, Spent D, Note E
 const SPEND_LAST_ROW = 86;     // your Spending formulas only sum rows 16-86
-const API_VERSION = 15;         // shown in the app's error messages so you can tell which version is live
+const API_VERSION = 16;         // shown in the app's error messages so you can tell which version is live
 const OWED_TAB = 'Savings Owed';
 const TRIP_TAB = 'Bolivia Trip';
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -101,6 +101,7 @@ function doGet(e) {
     if (e.parameter.action === 'trip') return out_(tripGet_());
     if (e.parameter.action === 'rules') return out_(getRules_());
     if (e.parameter.action === 'imports') return out_(getImports_());
+    if (e.parameter.action === 'month') return out_(getMonth_(e.parameter.m));
     if (e.parameter.action === 'ping') return out_({ version: API_VERSION });
     return out_(getData());
   } catch (err) { return out_({ error: String(err.message || err) }); }
@@ -113,6 +114,9 @@ function doPost(e) {
     if (action === 'update') return out_(withLock_(() => updatePayment_(body)));
     if (action === 'delete') return out_(withLock_(() => deletePayment_(body)));
     if (action === 'budgetSave') return out_(withLock_(() => saveBudget_(body)));
+    if (action === 'monthAdd') return out_(withLock_(() => monthAdd_(body)));
+    if (action === 'monthUpdate') return out_(withLock_(() => monthUpdate_(body)));
+    if (action === 'monthDelete') return out_(withLock_(() => monthDelete_(body)));
     if (action === 'ruleSave') return out_(withLock_(() => saveRule_(body)));
     if (action === 'ruleDelete') return out_(withLock_(() => deleteRule_(body)));
     if (action === 'importSet') return out_(withLock_(() => importSet_(body)));
@@ -346,8 +350,10 @@ function archiveAndClear(force) {
     const monthKey = y + '-' + String(pm + 1).padStart(2, '0');
     const props = PropertiesService.getScriptProperties();
     if (!force && props.getProperty('lastArchived') === monthKey) return;
-    const cats = getData().categories;
+    const d = getData(), cats = d.categories;
     writeArchive_(ss_(), y, pm, cats);           // throws on failure, so the log is never cleared without an archive
+    archivePayments_(monthKey);                  // keep the month's payment list too (History → Past months)
+    props.setProperty('budgets|' + monthKey, JSON.stringify({ total: d.total.budget, cats: cats.reduce((o, c) => (o[c.name] = c.budget, o), {}) }));
     clearLog_(getSheet_());
     props.setProperty('lastArchived', monthKey);
   });
@@ -472,6 +478,164 @@ function getSummary() {
   months.forEach(m => { totals.values[m] = rows.reduce((a, r) => a + (r.values[m] || 0), 0); });
   totals.yearTotal = rows.reduce((a, r) => a + r.yearTotal, 0);
   return { version: API_VERSION, year: year, current: cur, months: months, rows: rows, totals: totals };
+}
+
+// ---------- past months: payment lists kept in the "Payments Archive" tab ----------
+// Columns: A Month (yyyy-MM) | B Date | C Category | D Amount | E Note. The monthly job copies the log here before
+// clearing it. Payments can be edited or added later; the Archive tab's totals for that month follow.
+const PAYARCH_TAB = 'Payments Archive';
+const PAYARCH_HEADERS = ['Month', 'Date', 'Category', 'Amount', 'Note'];
+function payArchSheet_(create) {
+  const ss = ss_();
+  let sh = ss.getSheetByName(PAYARCH_TAB);
+  if (!sh && create) {
+    sh = ss.insertSheet(PAYARCH_TAB);
+    sh.getRange(1, 1, 1, 5).setValues([PAYARCH_HEADERS]).setFontWeight('bold');
+    sh.getRange('A:A').setNumberFormat('@');   // keep "2026-11" as text
+  }
+  return sh;
+}
+function monthKey_(m) {
+  const k = String(m || '').trim();
+  if (!/^\d{4}-\d{2}$/.test(k)) throw new Error('Month must look like 2026-11.');
+  return k;
+}
+function cellMonth_(v, tz) {
+  if (v instanceof Date) return Utilities.formatDate(v, tz, 'yyyy-MM');
+  return String(v).trim().slice(0, 7);
+}
+// a month's saved payments; a blank date means the same day as the row above (within that month)
+function readPayArch_(m) {
+  const sh = payArchSheet_(false);
+  const out = [];
+  if (!sh || sh.getLastRow() < 2) return out;
+  const tz = ss_().getSpreadsheetTimeZone();
+  let eff = '', prev = '';
+  sh.getRange(2, 1, sh.getLastRow() - 1, 5).getValues().forEach((v, i) => {
+    const mk = cellMonth_(v[0], tz);
+    if (mk !== prev) { eff = ''; prev = mk; }
+    const own = cellDate_(v[1], tz);
+    if (own) eff = own;
+    if (mk !== m || (String(v[2]).trim() === '' && String(v[3]).trim() === '')) return;
+    out.push({ row: i + 2, date: own, effectiveDate: eff || m + '-01', category: String(v[2]).trim(), amount: num_(v[3]), note: String(v[4] || '') });
+  });
+  return out;
+}
+function archivePayments_(m) {
+  const L = readLog_(getSheet_());
+  if (!L.rows.length) return;
+  const sh = payArchSheet_(true);
+  const vals = L.rows.map(p => [m, p.effectiveDate ? dateAt_(p.effectiveDate) : '', p.category, p.amount, p.note]);
+  const r0 = sh.getLastRow() + 1;
+  sh.getRange(r0, 1, vals.length, 1).setNumberFormat('@');
+  sh.getRange(r0, 1, vals.length, 5).setValues(vals);
+  sh.getRange(r0, 2, vals.length, 1).setNumberFormat('yyyy-mm-dd');
+  sh.getRange(r0, 4, vals.length, 1).setNumberFormat('$#,##0.00');
+}
+// the archived totals for one month: { categoryName: spent }
+function archiveTotals_(m) {
+  const sh = ss_().getSheetByName('Archive ' + m.slice(0, 4));
+  const out = {};
+  if (!sh) return out;
+  const lastCol = sh.getLastColumn();
+  const headers = sh.getRange(ARCH_HEADER_ROW, 1, 1, lastCol).getValues()[0].map(h => String(h).trim());
+  const c = headers.indexOf(MONTHS[Number(m.slice(5)) - 1]);
+  if (c < 0) return out;
+  let totalRow;
+  try { totalRow = findTotalRow_(sh); } catch (e) { return out; }
+  sh.getRange(ARCH_FIRST_ROW, 1, totalRow - ARCH_FIRST_ROW, lastCol).getValues().forEach(v => {
+    const n = String(v[0]).trim();
+    if (n && String(v[c]).trim() !== '') out[n] = num_(v[c]);
+  });
+  return out;
+}
+// report for a past month: budgets, spending per category, and the payment list (if it was saved)
+function getMonth_(mArg, usePays) {
+  const m = monthKey_(mArg);
+  const pays = readPayArch_(m);
+  const listed = pays.length > 0 || !!usePays || !!props_().getProperty('budgets|' + m);
+  let saved = null;
+  try { saved = JSON.parse(props_().getProperty('budgets|' + m) || 'null'); } catch (e) {}
+  const block = catBlock_(getSheet_());
+  const curBudgets = {};
+  block.rows.forEach(r => { const n = String(r[0]).trim(); if (n) curBudgets[n] = num_(r[1]); });
+  const budgets = saved && saved.cats ? saved.cats : curBudgets;
+  const totals = archiveTotals_(m);
+  const names = [];
+  const add = n => { if (n && !names.some(x => x.toLowerCase() === n.toLowerCase())) names.push(n); };
+  Object.keys(budgets).forEach(add);
+  Object.keys(totals).forEach(add);
+  pays.forEach(p => add(p.category));
+  const categories = names.map(n => {
+    const k = n.toLowerCase();
+    const bk = Object.keys(budgets).find(x => x.toLowerCase() === k);
+    const spent = listed ? pays.filter(p => p.category.toLowerCase() === k).reduce((a, p) => a + p.amount, 0)
+      : (totals[Object.keys(totals).find(x => x.toLowerCase() === k)] || 0);
+    return { name: n, budget: bk ? num_(budgets[bk]) : 0, spent: Math.round(spent * 100) / 100 };
+  });
+  const budgetTotal = saved && typeof saved.total === 'number' ? saved.total : (block.total ? num_(block.total[1]) : categories.reduce((a, c) => a + c.budget, 0));
+  return { version: API_VERSION, month: m, categories: categories, total: { budget: budgetTotal, spent: Math.round(categories.reduce((a, c) => a + c.spent, 0) * 100) / 100 },
+    payments: pays, paymentsSaved: listed, budgetsSaved: !!saved, current: Utilities.formatDate(new Date(), ss_().getSpreadsheetTimeZone(), 'yyyy-MM') };
+}
+// after a change, put the month's per-category totals into the Archive tab (what History → By category reads)
+function syncArchiveMonth_(m) {
+  const d = getMonth_(m, true);
+  writeArchive_(ss_(), Number(m.slice(0, 4)), Number(m.slice(5)) - 1, d.categories);
+  return d;
+}
+function pastMonthCheck_(m) {
+  if (m >= Utilities.formatDate(new Date(), ss_().getSpreadsheetTimeZone(), 'yyyy-MM')) throw new Error('Use Add payment for this month.');
+  if (!readPayArch_(m).length && !props_().getProperty('budgets|' + m)) throw new Error('This month\'s payment list wasn\'t saved, only its totals. Restore the list first (see the guide), then you can edit it here.');
+}
+function monthAdd_(b) {
+  const m = monthKey_(b.month);
+  pastMonthCheck_(m);
+  const amt = Number(b.amount);
+  if (!(amt > 0)) throw new Error('Enter an amount.');
+  const date = String(b.date || m + '-01');
+  if (date.slice(0, 7) !== m) throw new Error('Pick a date in that month.');
+  const sh = payArchSheet_(true);
+  const r = sh.getLastRow() + 1;
+  sh.getRange(r, 1).setNumberFormat('@').setValue(m);
+  writeDateOn_(sh, r, 2, date);
+  sh.getRange(r, 3).setValue(canonCat_(b.category, canonCats_()));
+  sh.getRange(r, 4).setValue(amt).setNumberFormat('$#,##0.00');
+  sh.getRange(r, 5).setValue(b.note || '');
+  SpreadsheetApp.flush();
+  return syncArchiveMonth_(m);
+}
+function monthUpdate_(b) {
+  const m = monthKey_(b.month);
+  pastMonthCheck_(m);
+  const cur = readPayArch_(m).find(p => p.row === Number(b.row));
+  if (!cur || !matches_(cur, b.expected)) throw new Error('That payment changed. Reopen the month and try again.');
+  const amt = Number(b.amount);
+  if (!(amt > 0)) throw new Error('Enter an amount.');
+  const sh = payArchSheet_(false);
+  if (b.date && b.date !== cur.effectiveDate) {
+    if (String(b.date).slice(0, 7) !== m) throw new Error('Pick a date in that month.');
+    const next = readPayArch_(m).find(p => p.row === cur.row + 1);
+    if (next && !next.date && cur.effectiveDate) writeDateOn_(sh, next.row, 2, cur.effectiveDate);
+    writeDateOn_(sh, cur.row, 2, b.date);
+  }
+  sh.getRange(cur.row, 3).setValue(canonCat_(b.category, canonCats_()));
+  sh.getRange(cur.row, 4).setValue(amt).setNumberFormat('$#,##0.00');
+  sh.getRange(cur.row, 5).setValue(b.note || '');
+  SpreadsheetApp.flush();
+  return syncArchiveMonth_(m);
+}
+function monthDelete_(b) {
+  const m = monthKey_(b.month);
+  pastMonthCheck_(m);
+  const list = readPayArch_(m);
+  const cur = list.find(p => p.row === Number(b.row));
+  if (!cur || !matches_(cur, b.expected)) throw new Error('That payment changed. Reopen the month and try again.');
+  const sh = payArchSheet_(false);
+  const next = list.find(p => p.row === cur.row + 1);
+  if (next && !next.date && cur.effectiveDate) writeDateOn_(sh, next.row, 2, cur.effectiveDate);   // keep the next one on its day
+  sh.deleteRow(cur.row);
+  SpreadsheetApp.flush();
+  return syncArchiveMonth_(m);
 }
 
 // ---------- owed to savings (money moved from savings to checking) ----------

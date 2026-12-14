@@ -46,3 +46,17 @@ Without this, everything still works: new stores just wait for you to pick a cat
 - **On the 1st of each month**, last month's totals are saved to an Archive tab and the payment log is cleared automatically.
 - **If you're asked to update the script:** paste the new Code.gs into Extensions → Apps Script (replacing everything), save, then
   **Deploy → Manage deployments → pencil → Version: New version → Deploy**. The URL stays the same.
+
+## Restore a past month's payment list (optional)
+History → **Past months** shows each month's totals. Its payment list (to edit or add payments) is kept automatically for
+every month from the script's December 2026 update on. For a month that ended before that, only totals were saved, but
+the list can be brought back from the sheet's version history:
+1. In your budget sheet: **File → Version history → See version history**. Pick a version from the **last day of that month** (before the 1st, when the log was cleared).
+2. On the **Am I over Budget??** tab of that version, select **B16:E86** (Date, Category, Amount, Note) and copy.
+   If copying doesn't work there, use **⋮ → Make a copy** on that version and copy from the copy.
+3. Back in the current sheet, open the **Payments Archive** tab. If there isn't one yet, add a tab with exactly that name
+   and type `Month`, `Date`, `Category`, `Amount`, `Note` in A1–E1.
+4. Click column **B** of the first empty row and paste (**Ctrl/Cmd+Shift+V** pastes values only).
+5. In column **A** of every pasted row, type the month as `2026-11` (fill it down). Blank rows are ignored.
+6. Reopen History → Past months: the list appears and can be edited. Changes there also update that month's totals in the Archive tab.
+

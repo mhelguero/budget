@@ -34,7 +34,7 @@ Tab **"Am I over Budget??"** (found by name, or by gid 848641762):
   because their own category names aren't on that list. To restore it: select B6:B13 → Data → Data validation → Add rule →
   "Dropdown (from a range)" → `='Back Door'!$M$2:$M$47`.
 
-Other tabs are created by the script when needed: `Archive YYYY`, `Savings Owed`, `Bolivia Trip`, `Merchant Rules`, `Chase Imports`.
+Other tabs are created by the script when needed: `Payments Archive` (Month, Date, Category, Amount, Note: each month's payments, copied before the log is cleared), `Archive YYYY`, `Savings Owed`, `Bolivia Trip`, `Merchant Rules`, `Chase Imports`.
 
 ## Script Properties (per sheet, in Apps Script → Project Settings)
 | Property | Set by | Meaning |
@@ -48,16 +48,18 @@ Other tabs are created by the script when needed: `Archive YYYY`, `Savings Owed`
 | `AI_HINTS` | you (optional) | JSON `{"category": "what it covers"}` to help the AI choose |
 | `TRIP_SKIP` | you (optional) | `yyyy-mm-dd..yyyy-mm-dd`: Chase charges in this window are ignored |
 | `ai\|KEYWORD` | AI | Cached AI answer per merchant |
+| `budgets\|yyyy-MM` | monthly job | That month's budgets (`{total, cats}`), for History → Past months |
 
 ## Backend API (what the app calls)
 GET `<exec>?key=PASS[&action=...]`
 - *(no action)* → `{version, categories:[{name,budget,spent}], total:{budget,spent}, owed, pendingCount, recentImports, aiRecent, maxCategories, needsBudget}`
 - `payments` → `{payments:[{row, date, effectiveDate, category, amount, note}], lastRow, limitWarning}`
 - `summary` → `{year, current, months, rows:[{name, values:{Mon:amt}, yearTotal, startingTotal}], totals}`
+- `month&m=yyyy-MM` → `{month, categories:[{name,budget,spent}], total, payments:[...], paymentsSaved, budgetsSaved}`
 - `imports`, `rules`, `owed`, `trip`, `ping`
 
 POST JSON `{key, action, ...}`, where action is one of `add` (default, `items:[...]`), `update`, `delete`, `budgetSave`, `ruleSave`, `ruleDelete`,
-`importSet`, `importSkip`, `owedAdd`, `owedDelete` or `tripSave`. Errors come back as `{error: "..."}`.
+`importSet`, `importSkip`, `owedAdd`, `owedDelete`, `tripSave`, `monthAdd`, `monthUpdate` or `monthDelete`. Errors come back as `{error: "..."}`.
 
 ## Making changes
 1. Work on `main`.

@@ -23,6 +23,8 @@ phone app (index.html)  ──HTTPS──▶  Google Apps Script web app (backen
 | `backend/Code.gs` | The Apps Script backend. Paste it into the sheet's **Extensions → Apps Script**. |
 | `SETUP.md` | Step-by-step setup for a new user (copy the template sheet, deploy, connect the app). |
 
+**Trip tab:** hidden since v32 (`const SHOW_TRIP = false` in `index.html`). Its data is kept on the phone (localStorage `trip_v1`) and in the sheet's "Bolivia Trip" tab. Set `SHOW_TRIP = true` to bring it back with the same data.
+
 ## The sheet layout the backend expects
 Tab **"Am I over Budget??"** (found by name, or by gid 848641762):
 - **Categories:** rows 6–13. Name in column **B**, monthly budget in **C**, spent in **D** (formula

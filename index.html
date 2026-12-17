@@ -179,6 +179,7 @@
   <div class="dialog">
     <h2 id="catTitle" style="text-transform:capitalize">Category</h2>
     <div class="sub" id="catSub"></div>
+    <button class="btn" id="catAdd" style="margin-top:14px" onclick="addToCat()">+ Add payment</button>
     <div id="catList" style="margin-top:10px"></div>
     <button class="btn alt" onclick="closeCat()">Close</button>
   </div>
@@ -317,7 +318,7 @@
 </div>
 
 <script>
-  const APP_VERSION = 32;
+  const APP_VERSION = 33;
   let backendVersion = '?', summary = null, payView = 'list';
   let data = null, payments = null, current = 'home', editing = null;
   const $ = id => document.getElementById(id);
@@ -571,11 +572,18 @@
   let catOpen = null;
   function openCat(i) {
     const c = data.categories[i]; catOpen = c.name;
-    $('catTitle').textContent = c.name; $('catSub').textContent = money(c.spent) + ' spent of ' + money(c.budget) + ' this month';
+    $('catTitle').textContent = c.name; $('catAdd').textContent = '+ Add payment to ' + c.name; $('catSub').textContent = money(c.spent) + ' spent of ' + money(c.budget) + ' this month';
     $('catDlg').classList.add('show');
     if (payments) renderCat(); else { $('catList').innerHTML = '<div class="msg">Loading…</div>'; loadPayments(); }
   }
   function closeCat() { $('catDlg').classList.remove('show'); catOpen = null; }
+  // from a category's list: go to Add payment with that category picked, ready for the amount
+  function addToCat() {
+    const name = catOpen; closeCat(); show('add');
+    const opt = [...$('cat').options].find(o => o.value.toLowerCase() === String(name).toLowerCase());
+    if (opt) $('cat').value = opt.value;
+    $('err').textContent = ''; $('amount').focus();
+  }
   function renderCat() {
     if (!catOpen || !payments) return;
     const key = catOpen.toLowerCase();

@@ -7,7 +7,7 @@ const SHEET_GID = 848641762;   // fallback if the budget tab was renamed
 const FIRST_CAT_ROW = 6;       // categories: Name B, Budget C, Spending D (Total row right after them)
 const LOG_FIRST_ROW = 16;      // log: Date B, Category C, Spent D, Note E
 const SPEND_LAST_ROW = 86;     // your Spending formulas only sum rows 16-86
-const API_VERSION = 16;         // shown in the app's error messages so you can tell which version is live
+const API_VERSION = 17;         // shown in the app's error messages so you can tell which version is live
 const OWED_TAB = 'Savings Owed';
 const TRIP_TAB = 'Bolivia Trip';
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -867,6 +867,11 @@ function senderAddress_(from) {
 }
 // English: "You made a $6.45 transaction with H-E-B #577"   Spanish: "Hiciste una transacción de $6.45 con H-E-B #577"
 function isSpendAlert_(subject) { return /you made an? .*transaction|hiciste una transacci[oó]n/i.test(String(subject)); }
+// Gas station alerts ("Your gas station transaction") come when the pump authorizes the card, before the final
+// total is known, so they have no amount. They're imported as "needs the amount" and finished in the app.
+function isGasAlert_(subject, plain) {
+  return /gas station (transaction|charge)/i.test(String(subject)) || /gas station (transaction|charge is authorized)/i.test(String(plain || ''));
+}
 
 // Returns { amount, merchant, card, date } ; date is yyyy-MM-dd in the spreadsheet's timezone ('' if not found)
 function parseChaseAlert_(subject, html, plain, tz) {
@@ -880,7 +885,7 @@ function parseChaseAlert_(subject, html, plain, tz) {
     /hiciste una transacci[oó]n de \$([\d,]+(?:\.\d{2})?) con (.+)$/i.exec(String(subject));
   out.amount = am ? Number(am[1].replace(/,/g, '')) : (sub ? Number(sub[1].replace(/,/g, '')) : null);
   out.merchant = merchant || (sub ? sub[2].trim() : '');
-  const dm = /([A-Z][a-z]{2}) (\d{1,2}), (\d{4}) at (\d{1,2}:\d{2} [AP]M) ([A-Z]{2})/.exec(fieldAfter_(lines, 'date'));
+  const dm = /([A-Z][a-z]{2}) (\d{1,2}), (\d{4}) at (\d{1,2}:\d{2} [AP]M) ([A-Z]{2})/.exec(fieldAfter_(lines, 'date') || fieldAfter_(lines, 'posted on'));
   if (dm && ZONES[dm[5]]) {
     const when = Utilities.parseDate(dm[1] + ' ' + dm[2] + ', ' + dm[3] + ' ' + dm[4], ZONES[dm[5]], 'MMM d, yyyy h:mm a');
     out.date = Utilities.formatDate(when, tz, 'yyyy-MM-dd');
@@ -1011,7 +1016,7 @@ function getImports_() {
       const st = String(v[6]);
       if (st !== 'added' && st !== 'pending') return;
       imports.push({ row: first + i, date: cellDate_(v[1], tz), merchant: String(v[2]), amount: num_(v[3]), card: String(v[4]), category: canonCat_(v[5], canon),
-        status: st, source: String(v[8] || ''), choices: matchingRules_(String(v[2]), rules).map(c => Object.assign(c, { category: canonCat_(c.category, canon) })) });
+        status: st, source: String(v[8] || ''), needsAmount: st === 'pending' && !num_(v[3]), choices: matchingRules_(String(v[2]), rules).map(c => Object.assign(c, { category: canonCat_(c.category, canon) })) });
     });
   }
   imports.reverse();
@@ -1028,6 +1033,12 @@ function importSet_(b) {
   if (!b.expected || rec.merchant !== String(b.expected.merchant) || Math.abs(rec.amount - Number(b.expected.amount)) > 0.005) throw new Error('That charge changed. Reopen the list and try again.');
   const cat = canonCats_()[String(b.category || '').trim().toLowerCase()];
   if (!cat) throw new Error('Pick a category.');
+  if (rec.status === 'pending' && !rec.amount) {   // gas station alert: the amount comes from you
+    const amt = Math.round(Number(b.amount) * 100) / 100;
+    if (!(amt > 0)) throw new Error('Enter the amount.');
+    rec.amount = amt;
+    sh.getRange(row, 4).setValue(amt).setNumberFormat('$#,##0.00');
+  }
   if (rec.status === 'pending') {
     addExpenses_([{ category: cat, amount: rec.amount, note: rec.merchant, date: rec.date }]);
   } else if (rec.status === 'added') {
@@ -1102,12 +1113,14 @@ function runChaseImport_(dryRun) {
     if (seen[id]) return;
     if (senderAddress_(m.getFrom()) !== CHASE_SENDER) return;   // exact address only (blocks look-alike senders)
     const subject = m.getSubject();
-    if (!isSpendAlert_(subject)) { if (dryRun) found.push({ ts: m.getDate().getTime(), id: id, status: 'ignored (not a purchase alert)', subject: subject }); return; }
+    const spend = isSpendAlert_(subject), gas = !spend && isGasAlert_(subject, m.getPlainBody());
+    if (!spend && !gas) { if (dryRun) found.push({ ts: m.getDate().getTime(), id: id, status: 'ignored (not a purchase alert)', subject: subject }); return; }
     if (!dryRun && start && m.getDate().getTime() < start) return;   // never import mail from before you switched this on
     const p = parseChaseAlert_(subject, m.getBody(), m.getPlainBody(), tz);
     const date = p.date || fmt_(m.getDate(), tz);
     if (inTripWindow_(date)) { if (dryRun) found.push({ ts: m.getDate().getTime(), id: id, status: 'ignored (trip dates)', date: date, merchant: p.merchant, amount: p.amount }); return; }
-    if (!p.amount || !p.merchant) { found.push({ ts: m.getDate().getTime(), id: id, status: 'could not read', subject: subject }); return; }
+    if (!p.merchant || (!p.amount && !gas)) { found.push({ ts: m.getDate().getTime(), id: id, status: 'could not read', subject: subject }); return; }
+    if (gas) p.amount = 0;
     const ruled = matchRule_(p.merchant, rules);
     if (isIgnore_(ruled)) {   // "always ignore this store": logged so it's never re-read, never counted
       found.push({ ts: m.getDate().getTime(), id: id, date: date, merchant: p.merchant, amount: p.amount, card: p.card, category: '', source: 'rule', status: 'ignored' });
@@ -1115,13 +1128,25 @@ function runChaseImport_(dryRun) {
     }
     let cat = canon[String(ruled).toLowerCase()] || '';
     let source = cat ? 'rule' : '';
+    if (!cat && gas) cat = Object.keys(canon).map(k => canon[k]).find(n => /gas|fuel/i.test(n)) || '';   // a gas station: your gas category
     if (!cat && !dryRun) { cat = aiCategory_(p.merchant, p.amount, canon); if (cat) source = 'ai'; }   // the preview never calls the AI
     found.push({ ts: m.getDate().getTime(), id: id, date: date, merchant: p.merchant, amount: p.amount, card: p.card,
-      category: cat, source: source, status: cat ? 'added' : 'pending' });
+      category: cat, source: source, status: cat && p.amount ? 'added' : 'pending' });   // no amount: always waits for you
   }));
+  // a regular alert with the amount replaces a gas station alert for the same store within 3 days
+  const near = (a, b) => deriveKeyword_(a.merchant) === deriveKeyword_(b.merchant) && Math.abs(dateAt_(a.date) - dateAt_(b.date)) <= 3 * 86400000;
+  found.filter(r => r.amount > 0).forEach(r => {
+    for (let i = found.length - 1; i >= 0; i--) if (found[i].status === 'pending' && found[i].amount === 0 && near(found[i], r)) found[i].status = 'skipped';
+    if (!dryRun) {
+      const ish = ss_().getSheetByName(IMPORT_TAB);
+      if (ish && ish.getLastRow() > 1) ish.getRange(2, 1, ish.getLastRow() - 1, 9).getValues().forEach((v, i) => {
+        if (String(v[6]) === 'pending' && !num_(v[3]) && near({ merchant: String(v[2]), date: cellDate_(v[1], tz) }, r)) ish.getRange(i + 2, 7).setValue('skipped');
+      });
+    }
+  });
   found.sort((a, b) => a.ts - b.ts);
   if (!dryRun) {
-    const real = found.filter(r => r.status === 'added' || r.status === 'pending' || r.status === 'ignored');
+    const real = found.filter(r => r.status === 'added' || r.status === 'pending' || r.status === 'ignored' || r.status === 'skipped');
     const items = real.filter(r => r.status === 'added').map(r => ({ category: r.category, amount: r.amount, note: r.merchant, date: r.date }));
     if (items.length) addExpenses_(items);
     if (real.length) {
@@ -1129,7 +1154,7 @@ function runChaseImport_(dryRun) {
       const sh = ensureTab_(IMPORT_TAB, IMPORT_HEADERS);
       if (!String(sh.getRange(1, 9).getValue())) sh.getRange(1, 9).setValue('Source').setFontWeight('bold');
       const r0 = sh.getLastRow() + 1;
-      sh.getRange(r0, 1, real.length, 9).setValues(real.map(r => [new Date(), r.date, r.merchant, r.amount, r.card, r.category, r.status, r.id, r.source]));
+      sh.getRange(r0, 1, real.length, 9).setValues(real.map(r => [new Date(), r.date, r.merchant, r.amount || '', r.card, r.category, r.status, r.id, r.source]));
     }
   }
   return { dryRun: dryRun, found: found.map(r => ({ status: r.status, date: r.date, merchant: r.merchant, amount: r.amount, card: r.card, category: r.category, source: r.source, subject: r.subject })) };

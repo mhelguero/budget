@@ -238,6 +238,8 @@
     <h2 id="impTitle">Charge</h2>
     <div class="sub" id="impSub"></div>
     <div class="banner" id="impAi" style="display:none">The AI picked this category. If it's wrong, choose the right one; "Remember this merchant" makes it a rule.</div>
+    <div id="impAmtWrap" style="display:none"><div class="banner">Chase's gas station alerts don't include the amount (the pump total isn't known yet). Enter it from your receipt or the Chase app.</div>
+      <label for="impAmt">Amount</label><input id="impAmt" type="text" inputmode="decimal" class="num" autocomplete="off" placeholder="0.00"></div>
     <div class="chips" id="impChips"></div>
     <label for="impCat">Category</label>
     <select id="impCat"></select>
@@ -318,7 +320,7 @@
 </div>
 
 <script>
-  const APP_VERSION = 33;
+  const APP_VERSION = 34;
   let backendVersion = '?', summary = null, payView = 'list';
   let data = null, payments = null, current = 'home', editing = null;
   const $ = id => document.getElementById(id);
@@ -425,7 +427,7 @@
     if (!data) return '';
     const p = data.pendingCount || 0;
     if (p) return '<div class="card owed" onclick="openChase()"><div class="row"><span class="name">Chase charges</span><span class="ytot warn">' +
-      p + ' need' + (p === 1 ? 's' : '') + ' a category</span></div><div class="sub" style="margin-top:4px">Tap to pick a category and add them to your budget</div></div>';
+      p + ' to finish</span></div><div class="sub" style="margin-top:4px">Tap to add the missing category or amount and put them in your budget</div></div>';
     if (!data.aiRecent) return '';
     // fetch the charge list quietly to see which AI picks you haven't confirmed yet
     const sig = data.aiRecent + '|' + data.recentImports;
@@ -770,8 +772,8 @@
     const list = imports.imports.map((x, i) => ({ x: x, i: i }))
       .filter(o => o.x.status === 'pending' || (o.x.source === 'ai' && !r.has(impKey(o.x))));
     $('chaseList').innerHTML = list.length ? list.map(({ x, i }) => '<div class="pay" onclick="openImp(' + i + ')"><div style="min-width:0"><div class="cat">' + esc(x.merchant) + '</div>' +
-      '<div class="note">' + esc(dayLabel(x.date)) + ' · ' + (x.status === 'pending' ? '<span class="warn">Needs a category</span>' : esc(x.category) + (x.source === 'ai' ? '<span class="badge">AI</span>' : '')) +
-      '</div></div><div class="amt">' + money(x.amount) + '</div></div>').join('')
+      '<div class="note">' + esc(dayLabel(x.date)) + ' · ' + (x.status === 'pending' ? '<span class="warn">' + (x.needsAmount ? 'Needs the amount' : 'Needs a category') + '</span>' : esc(x.category) + (x.source === 'ai' ? '<span class="badge">AI</span>' : '')) +
+      '</div></div><div class="amt">' + (x.needsAmount ? '—' : money(x.amount)) + '</div></div>').join('')
       : '<div class="msg">All caught up. Nothing to check.</div>';
     return list.length;
   }
@@ -780,7 +782,8 @@
   }
   function openImp(i) {
     const x = imports.imports[i]; impEditing = x; impLabel = ''; $('impErr').textContent = '';
-    $('impTitle').textContent = x.merchant; $('impSub').textContent = money(x.amount) + ' · ' + dayLabel(x.date);
+    $('impTitle').textContent = x.merchant; $('impSub').textContent = (x.needsAmount ? 'Amount needed' : money(x.amount)) + ' · ' + dayLabel(x.date);
+    $('impAmtWrap').style.display = x.needsAmount ? '' : 'none'; $('impAmt').value = '';
     const cats = imports.categories || [];
     $('impCat').innerHTML = '<option value="">Choose a category</option>' + cats.map(n => '<option>' + esc(n) + '</option>').join('');
     $('impCat').value = canonName(x.category || (x.choices.length ? x.choices.find(c => c.auto) ? x.choices.find(c => c.auto).category : x.choices[0].category : ''), cats);
@@ -807,9 +810,12 @@
   }
   function impFail(e) { $('impSave').disabled = false; $('impSkip').disabled = false; $('impErr').textContent = e.message; }
   function saveImp() {
+    const amt = parseFloat($('impAmt').value);
+    if (impEditing.needsAmount && !(amt > 0)) { $('impErr').textContent = 'Enter the amount.'; return; }
     if (!$('impCat').value) { $('impErr').textContent = 'Pick a category.'; return; }
     $('impSave').disabled = true; $('impSkip').disabled = true;
     const body = { action: 'importSet', row: impEditing.row, category: $('impCat').value, expected: { merchant: impEditing.merchant, amount: impEditing.amount } };
+    if (impEditing.needsAmount) body.amount = amt;
     if ($('impRemember').checked && $('impKw').value.trim()) body.remember = { keyword: $('impKw').value.trim(), label: impLabel };
     const done = impEditing;
     call({ body: body }).then(d => { markReviewed([done]); afterImp(d); }).catch(impFail);

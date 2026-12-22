@@ -16,6 +16,9 @@
     :root { --bg:#111514; --card:#1b2120; --text:#eef2f0; --muted:#93a09b; --track:#2a3331; --line:#2a3331; --accent:#3fb28f; }
   }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  /* app text isn't selectable, so tapping or holding it doesn't bring up Chrome's search suggestions */
+  body { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+  input, textarea, select { -webkit-user-select:text; user-select:text; -webkit-touch-callout:default; }
   html,body { margin:0; height:100%; background:var(--bg); color:var(--text);
     font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif; }
   header { padding:18px 20px 8px; display:flex; justify-content:space-between; align-items:center; }
@@ -320,7 +323,7 @@
 </div>
 
 <script>
-  const APP_VERSION = 34;
+  const APP_VERSION = 35;
   let backendVersion = '?', summary = null, payView = 'list';
   let data = null, payments = null, current = 'home', editing = null;
   const $ = id => document.getElementById(id);
@@ -515,7 +518,7 @@
     if (!list.length) { $('payList').innerHTML = '<div class="msg">No payments yet this month.</div>'; return; }
     const total = list.reduce((a, p) => a + p.amount, 0);
     let html = '<div class="paytotal"><span>' + list.length + ' payments</span><span>' + money(total) + '</span></div>', lastDay = null;
-    list.forEach((p, i) => {
+    list.map((p, i) => ({ p: p, i: i })).reverse().forEach(({ p, i }) => {   // newest first
       if (p.effectiveDate !== lastDay) { html += '<div class="day">' + esc(dayLabel(p.effectiveDate)) + '</div>'; lastDay = p.effectiveDate; }
       html += '<div class="pay" onclick="openEdit(' + i + ')"><div style="min-width:0"><div class="cat">' + esc(p.category) + '</div>' +
         (p.note ? '<div class="note">' + esc(p.note) + '</div>' : '') + '</div><div class="amt">' + money(p.amount) + '</div></div>';

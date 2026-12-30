@@ -45,6 +45,7 @@
   .btn { width:100%; margin-top:20px; padding:16px; font-size:18px; font-weight:700; border:none;
     border-radius:14px; background:var(--accent); color:#fff; }
   .btn.alt { background:var(--track); color:var(--text); margin-top:10px; }
+  .btn.pill { border-radius:999px; font-size:16px; font-weight:600; padding:14px; margin-top:12px; }
   .btn.danger { background:none; color:var(--over); margin-top:6px; font-size:16px; }
   .btn:disabled { opacity:.6; }
   .linkbtn { background:none; border:none; color:var(--accent); font-size:14px; font-weight:600; padding:4px 0; }
@@ -324,7 +325,7 @@
 </div>
 
 <script>
-  const APP_VERSION = 36;
+  const APP_VERSION = 37;
   let backendVersion = '?', summary = null, payView = 'list';
   let data = null, payments = null, current = 'home', editing = null;
   const $ = id => document.getElementById(id);
@@ -453,9 +454,9 @@
     const cats = data.categories;
     const t = data.total || { budget: cats.reduce((a, c) => a + c.budget, 0), spent: cats.reduce((a, c) => a + c.spent, 0) };
     $('list').innerHTML = card('Total', t.budget, t.spent, 'total') + chaseCard() + owedCard() + cats.map((c, i) => card(c.name, c.budget, c.spent, '', 'openCat(' + i + ')')).join('') +
-      '<div style="text-align:center;margin:6px 0 4px">' +
-      (data.maxCategories ? '<div><button class="linkbtn" onclick="openBud()">Edit categories &amp; budgets &#8250;</button></div>' : '') +
-      (typeof data.owed === 'number' && !round2(data.owed) ? '<div><button class="linkbtn" onclick="openOwed()">Moved money from savings? &#8250;</button></div>' : '') +
+      '<div style="margin:18px 0 4px">' +
+      (data.maxCategories ? '<button class="btn alt pill" onclick="openBud()">Edit categories &amp; budgets</button>' : '') +
+      (typeof data.owed === 'number' && !round2(data.owed) ? '<button class="btn alt pill" onclick="openOwed()">Moved money from savings?</button>' : '') +
       '</div>';
     const opts = cats.map(c => '<option>' + esc(c.name) + '</option>').join('');
     const sel = $('cat'), cur = sel.value;

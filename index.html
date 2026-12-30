@@ -23,6 +23,7 @@
     font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif; }
   header { padding:18px 20px 8px; display:flex; justify-content:space-between; align-items:center; }
   header h1 { font-size:22px; margin:0; }
+  .hdrspent { font-size:20px; font-weight:700; }
   main { padding:0 16px 110px; max-width:560px; margin:0 auto; }
   .tab { display:none; } .tab.active { display:block; }
   .card { background:var(--card); border-radius:16px; padding:14px 16px; margin:10px 0;
@@ -90,7 +91,7 @@
 </style>
 </head>
 <body>
-<header><h1 id="title">This month</h1></header>
+<header><h1 id="title">This month</h1><span id="hdrSpent" class="hdrspent"></span></header>
 
 <main>
   <section id="home" class="tab active">
@@ -325,7 +326,7 @@
 </div>
 
 <script>
-  const APP_VERSION = 38;
+  const APP_VERSION = 39;
   let backendVersion = '?', summary = null, payView = 'list';
   let data = null, payments = null, current = 'home', editing = null;
   const $ = id => document.getElementById(id);
@@ -371,7 +372,7 @@
     current = tab;
     document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.id === tab));
     ['home','add','pay','trip'].forEach(t => $('nav-' + t).classList.toggle('active', t === tab));
-    $('title').textContent = TITLES[tab];
+    $('title').textContent = TITLES[tab]; renderHdrSpent();
     if (tab === 'pay') setPayView('list');
     if (tab === 'trip') { $('tDate').value = $('tDate').value || today(); renderTrip(); syncTrip(); }
     window.scrollTo(0, 0);
@@ -449,7 +450,17 @@
     return '<div class="card owed" onclick="openChase()"><div class="row"><span class="name">Chase charges</span><span class="ytot warn">' +
       n + ' AI pick' + (n === 1 ? '' : 's') + '</span></div><div class="sub" style="margin-top:4px">Tap to check the categories the AI chose, then Save</div></div>';
   }
+  // History header: this month's spending so far, green while within budget, red when over
+  function renderHdrSpent() {
+    const el = $('hdrSpent');
+    if (current !== 'pay' || !data) { el.textContent = ''; return; }
+    const t = data.total || { budget: data.categories.reduce((a, c) => a + c.budget, 0), spent: data.categories.reduce((a, c) => a + c.spent, 0) };
+    el.textContent = money(t.spent);
+    el.className = 'hdrspent ' + (t.spent > t.budget ? 'over' : 'ok');
+    el.title = money(t.spent) + ' of ' + money(t.budget) + ' spent this month';
+  }
   function render() {
+    renderHdrSpent();
     if (!data) return;
     const cats = data.categories;
     const t = data.total || { budget: cats.reduce((a, c) => a + c.budget, 0), spent: cats.reduce((a, c) => a + c.spent, 0) };

@@ -55,7 +55,8 @@
   nav button span { font-size:22px; }
   nav button.active { color:var(--accent); font-weight:700; }
   .overlay { position:fixed; inset:0; background:rgba(0,0,0,.5); display:none;
-    align-items:center; justify-content:center; padding:24px; z-index:10; overflow:auto; }
+    align-items:center; justify-content:center; padding:24px; z-index:10; overflow:auto; overscroll-behavior:contain; }
+  html.modal-open body { position:fixed; left:0; right:0; overflow:hidden; }
   .overlay.show { display:flex; }
   .dialog { background:var(--card); border-radius:18px; padding:22px; width:100%; max-width:380px; }
   .dialog h2 { margin:0 0 6px; font-size:20px; }
@@ -323,7 +324,7 @@
 </div>
 
 <script>
-  const APP_VERSION = 35;
+  const APP_VERSION = 36;
   let backendVersion = '?', summary = null, payView = 'list';
   let data = null, payments = null, current = 'home', editing = null;
   const $ = id => document.getElementById(id);
@@ -471,6 +472,9 @@
       });
   }
 
+  // newest date first; on the same day, the most recently added first
+  const byDateDesc = (a, b) => String(b.p.effectiveDate || '').localeCompare(String(a.p.effectiveDate || '')) || b.i - a.i;
+
   // ---------- add payment ----------
   function submitExpense() {
     const amount = parseFloat($('amount').value);
@@ -518,7 +522,7 @@
     if (!list.length) { $('payList').innerHTML = '<div class="msg">No payments yet this month.</div>'; return; }
     const total = list.reduce((a, p) => a + p.amount, 0);
     let html = '<div class="paytotal"><span>' + list.length + ' payments</span><span>' + money(total) + '</span></div>', lastDay = null;
-    list.map((p, i) => ({ p: p, i: i })).reverse().forEach(({ p, i }) => {   // newest first
+    list.map((p, i) => ({ p: p, i: i })).sort(byDateDesc).forEach(({ p, i }) => {   // newest first
       if (p.effectiveDate !== lastDay) { html += '<div class="day">' + esc(dayLabel(p.effectiveDate)) + '</div>'; lastDay = p.effectiveDate; }
       html += '<div class="pay" onclick="openEdit(' + i + ')"><div style="min-width:0"><div class="cat">' + esc(p.category) + '</div>' +
         (p.note ? '<div class="note">' + esc(p.note) + '</div>' : '') + '</div><div class="amt">' + money(p.amount) + '</div></div>';
@@ -594,7 +598,7 @@
     const key = catOpen.toLowerCase();
     const c = data && data.categories.find(x => x.name.toLowerCase() === key);
     if (c) $('catSub').textContent = money(c.spent) + ' spent of ' + money(c.budget) + ' this month';
-    const rows = payments.payments.map((p, i) => ({ p: p, i: i })).filter(r => String(r.p.category).toLowerCase() === key).reverse();   // newest first
+    const rows = payments.payments.map((p, i) => ({ p: p, i: i })).filter(r => String(r.p.category).toLowerCase() === key).sort(byDateDesc);   // newest first
     if (!rows.length) { $('catList').innerHTML = '<div class="msg">No payments in this category yet this month.</div>'; return; }
     const total = rows.reduce((a, r) => a + r.p.amount, 0);
     let h = '<div class="paytotal"><span>' + rows.length + ' payment' + (rows.length === 1 ? '' : 's') + '</span><span>' + money(total) + '</span></div>', last = null;
@@ -681,7 +685,7 @@
         'From now on each month\'s payments are kept when the new month starts. To bring this month\'s list back, see "Restore a past month" in the setup guide.</div>';
     } else {
       h += '<button class="btn alt" onclick="openMonthAdd()">+ Add payment to ' + MONTH_NAMES[Number(d.month.slice(5)) - 1] + '</button>';
-      const list = d.payments.map((p, i) => ({ p: p, i: i })).reverse();   // newest first
+      const list = d.payments.map((p, i) => ({ p: p, i: i })).sort(byDateDesc);   // newest first
       if (!list.length) h += '<div class="msg">No payments saved for this month.</div>';
       else {
         h += '<div class="paytotal" style="margin-top:12px"><span>' + list.length + ' payments</span><span>' + money(t.spent) + '</span></div>';
@@ -1043,8 +1047,15 @@
       owedDlg: closeOwed, chaseDlg: closeChase, impDlg: closeImp, rulesDlg: closeRules, ruleEditDlg: closeRuleEdit,
       tripEditDlg: closeTripEdit, tripSetDlg: () => $('tripSetDlg').classList.remove('show') };
     const open = () => [...document.querySelectorAll('.overlay.show')].filter(o => o.id !== 'setup');
-    let depth = 0, skip = 0;
+    let depth = 0, skip = 0, lockY = 0;
     new MutationObserver(() => {
+      // while any dialog (setup included) is open, the page behind it doesn't scroll
+      const want = !!document.querySelector('.overlay.show'), root = document.documentElement;
+      if (want && !root.classList.contains('modal-open')) {        // freeze the page where it is
+        lockY = scrollY; document.body.style.top = -lockY + 'px'; root.classList.add('modal-open');
+      } else if (!want && root.classList.contains('modal-open')) {  // and put it back exactly there
+        root.classList.remove('modal-open'); document.body.style.top = ''; scrollTo(0, lockY);
+      }
       const n = open().length;
       if (n > depth) { for (; depth < n; depth++) history.pushState({ modal: depth + 1 }, ''); }
       else if (n < depth) { skip++; history.go(n - depth); depth = n; }

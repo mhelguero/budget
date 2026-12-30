@@ -325,7 +325,7 @@
 </div>
 
 <script>
-  const APP_VERSION = 37;
+  const APP_VERSION = 38;
   let backendVersion = '?', summary = null, payView = 'list';
   let data = null, payments = null, current = 'home', editing = null;
   const $ = id => document.getElementById(id);
@@ -681,10 +681,7 @@
       return '<div class="mrow"><span style="text-transform:capitalize">' + esc(c.name) + '</span><b>' + money(c.spent) + ' of ' + money(c.budget) +
         ' · <span class="' + (left >= 0 ? 'ok' : 'over') + '">' + (left >= 0 ? money(left) + ' under' : money(-left) + ' over') + '</span></b></div>';
     }).join('') + '</div>';
-    if (!d.paymentsSaved) {
-      h += '<div class="banner">Only this month\'s totals were saved, not its payment list, so payments can\'t be listed or edited here. ' +
-        'From now on each month\'s payments are kept when the new month starts. To bring this month\'s list back, see "Restore a past month" in the setup guide.</div>';
-    } else {
+    if (d.paymentsSaved) {   // months saved before payment lists were kept show their totals only
       h += '<button class="btn alt" onclick="openMonthAdd()">+ Add payment to ' + MONTH_NAMES[Number(d.month.slice(5)) - 1] + '</button>';
       const list = d.payments.map((p, i) => ({ p: p, i: i })).sort(byDateDesc);   // newest first
       if (!list.length) h += '<div class="msg">No payments saved for this month.</div>';
